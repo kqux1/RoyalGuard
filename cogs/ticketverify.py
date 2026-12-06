@@ -23,8 +23,8 @@ refused (use /forceverify to move it). Already-verified members are told to use
 No comes here with reverify=True and replaces their old link). The channel is created in the same category as the panel's channel, and
 only the member, the bot and Administrators can see it. The bot needs Manage
 Channels, and Message Content intent for replies.
-Footer text/icon on the non-prompt embeds come from embeds.base_embed(), the same
-footer the rest of the bot uses. Problems are logged as [TICKETVERIFY DEBUG] lines.
+The footer icon on every embed comes from settings.FOOTER_ICON, so it still shows
+when FOOTER_TEXT is empty. Problems are logged as [TICKETVERIFY DEBUG] lines.
 """
 
 import asyncio
@@ -39,6 +39,7 @@ from pymongo import ReturnDocument
 from database.mongodb import db
 from utils import embeds, roblox
 from cogs.update import sync_member_roles
+from config import settings
 
 PROMPT_TIMEOUT = 120     # seconds to answer the username / YES-NO prompts
 CODE_TIMEOUT = 120       # the two minute limit to paste the code and say Done
@@ -65,12 +66,9 @@ def _norm(text: str) -> str:
 
 
 def _brand():
-    """(text, icon_url) of the bot's normal embed footer."""
-    try:
-        base = embeds.base_embed()
-        return base.footer.text, base.footer.icon_url
-    except Exception:
-        return None, None
+    """(text, icon_url) for the embed footer. The icon comes straight from
+    settings.FOOTER_ICON, so it still shows when FOOTER_TEXT is empty."""
+    return (getattr(settings, "FOOTER_TEXT", "") or None), getattr(settings, "FOOTER_ICON", None)
 
 
 async def avatar_url(roblox_id: int):
