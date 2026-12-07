@@ -1,8 +1,9 @@
 """
 cogs/ticketverify.py
 ---------------------
-Ticket-style Roblox verification. There is NO command here: the "Verify via ROBLOX
-Ticket" button on the /panel verification panel calls TicketVerify.start_ticket().
+Ticket-style Roblox verification, started by typing !verify in any channel (a prefix
+command, not a slash command). It opens the private channel and runs the whole flow.
+A panel button that calls TicketVerify.start_ticket() would still work too.
 
 Looks like the reference video: a private channel named verify-t-<number>, every bot
 message is "Hello @member" plus a blue embed titled "Verification System 4.0".
@@ -140,6 +141,22 @@ class TicketVerify(commands.Cog):
         await interaction.followup.send(f"Your verification channel: {channel.mention}", ephemeral=True)
         self.start_flow(channel, interaction.user)
 
+    # ---- the !verify prefix command -------------------------------------- #
+
+    @commands.command(name="verify")
+    @commands.guild_only()
+    async def verify_prefix(self, ctx: commands.Context):
+        """!verify - opens a private verification channel and runs the whole ticket flow."""
+        channel, error = await self.open_ticket(ctx.guild, ctx.author, ctx.channel)
+        try:
+            await ctx.message.delete()   # keep the channel tidy (needs Manage Messages, ignored if missing)
+        except Exception:
+            pass
+        if error:
+            return await ctx.send(f"{ctx.author.mention}", embed=embeds.error_embed("Can't Verify", error), delete_after=20)
+        await ctx.send(f"{ctx.author.mention} Your verification channel: {channel.mention}", delete_after=20)
+        self.start_flow(channel, ctx.author)
+
     # ---- opening a ticket ------------------------------------------------ #
 
     async def open_ticket(self, guild: discord.Guild, member: discord.Member, source_channel, reverify: bool = False):
@@ -211,7 +228,7 @@ class TicketVerify(commands.Cog):
         except Exception as e:
             _debug(f"flow crashed: {type(e).__name__}: {e}")
             try:
-                await self._end(channel, member, "Something went wrong. Press the Verify button to try again.")
+                await self._end(channel, member, "Something went wrong. Type `!verify` to try again.")
             except Exception:
                 pass
         finally:
@@ -231,7 +248,7 @@ class TicketVerify(commands.Cog):
             await self._say(channel, member, make_embed("What is your ROBLOX username?", cancel=True))
             answer = await self._ask(channel, member, PROMPT_TIMEOUT)
             if answer is None:
-                return await self._end(channel, member, "Timed out. Press the Verify button to start again.")
+                return await self._end(channel, member, "Timed out. Type `!verify` to start again.")
             if answer.lower() == "cancel":
                 return await self._end(channel, member, "Verification cancelled.")
 
@@ -258,14 +275,14 @@ class TicketVerify(commands.Cog):
             ))
             reply = await self._ask(channel, member, PROMPT_TIMEOUT)
             if reply is None:
-                return await self._end(channel, member, "Timed out. Press the Verify button to start again.")
+                return await self._end(channel, member, "Timed out. Type `!verify` to start again.")
             if reply.lower() == "cancel":
                 return await self._end(channel, member, "Verification cancelled.")
             if reply.lower() in ("yes", "y"):
                 roblox_user = found
                 break
         if roblox_user is None:
-            return await self._end(channel, member, "Too many attempts. Press the Verify button to start again.")
+            return await self._end(channel, member, "Too many attempts. Type `!verify` to start again.")
 
         rid, rname = roblox_user.get("id"), roblox_user.get("name")
 
@@ -286,10 +303,10 @@ class TicketVerify(commands.Cog):
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return await self._end(channel, member, "Time's up. Press the Verify button to start again.")
+                return await self._end(channel, member, "Time's up. Type `!verify` to start again.")
             answer = await self._ask(channel, member, remaining)
             if answer is None:
-                return await self._end(channel, member, "Time's up. Press the Verify button to start again.")
+                return await self._end(channel, member, "Time's up. Type `!verify` to start again.")
             low = answer.lower()
             if low == "cancel":
                 return await self._end(channel, member, "Verification cancelled.")
