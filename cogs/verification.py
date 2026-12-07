@@ -19,7 +19,9 @@ The panel posted by /panel verification uses VerificationView below:
 back), "Verify via ROBLOX Ticket" (hands off to
 cogs/ticketverify.py; already-verified members get the same "Is this your ROBLOX
 account?" Yes/No as the Login button, and No opens a ticket to re-verify),
-"Verify via Discord Connection", "Verify via ROBLOX Game" and "Update Roles".
+"Verify via ROBLOX Game" and "Update Roles". NOTE: the Ticket and Discord Connection
+buttons have been removed from VerificationView (their code is kept below, unused),
+so the panel only shows Login (off), Game and Update Roles.
 Panels that were posted BEFORE a change keep their old buttons until
 /panel verification is run again.
 
@@ -71,7 +73,7 @@ WEBSITE_BASE_URL = os.getenv("WEBSITE_BASE_URL", "https://your-railway-app.up.ra
 
 GAME_URL = os.getenv("ROBLOX_VERIFY_GAME_URL", "").strip()
 
-OAUTH_LOGIN_ENABLED = True  # True turns "Verify via ROBLOX Login" back on
+OAUTH_LOGIN_ENABLED = False  # True turns "Verify via ROBLOX Login" back on
 GAME_VERIFY_ENABLED = bool(GAME_URL)  # on automatically once ROBLOX_VERIFY_GAME_URL is set
 print(f"[VERIFICATION] game url set: {bool(GAME_URL)}")
 
@@ -530,51 +532,6 @@ class VerificationView(discord.ui.View):
 
         embed, view = _begin_verification_embed_and_view(oauth_url)
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
-
-    @discord.ui.button(label="Verify via ROBLOX Ticket", style=discord.ButtonStyle.success,
-                        custom_id="royalguard:verify_ticket", row=0)
-    async def verify_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
-        cog = interaction.client.get_cog("TicketVerify")
-        if cog is None:
-            return await interaction.response.send_message(
-                embed=embeds.error_embed("Unavailable", "Ticket verification isn't available right now. Use ROBLOX Login instead."),
-                ephemeral=True,
-            )
-
-        verification = await db.get_verification(interaction.user.id)
-        if verification:
-            roblox_id = verification["roblox_id"]
-            roblox_username = verification["roblox_username"]
-            profile_url = f"https://www.roblox.com/users/{roblox_id}/profile"
-
-            embed = embeds.info_embed(
-                settings.VERIFICATION_PANEL_TITLE,
-                f"Is this your ROBLOX account?\n\n"
-                f"ROBLOX Username: [{roblox_username}]({profile_url})\n"
-                f"ROBLOX Profile: {profile_url}"
-            )
-            return await interaction.response.send_message(embed=embed, view=ConfirmTicketAccountView(), ephemeral=True)
-
-        await cog.start_ticket(interaction)
-
-    @discord.ui.button(label="Verify via Discord Connection", style=discord.ButtonStyle.success,
-                        custom_id="royalguard:verify_connect", row=0)
-    async def verify_connect(self, interaction: discord.Interaction, button: discord.ui.Button):
-        verification = await db.get_verification(interaction.user.id)
-        if verification:
-            roblox_id = verification["roblox_id"]
-            roblox_username = verification["roblox_username"]
-            profile_url = f"https://www.roblox.com/users/{roblox_id}/profile"
-
-            embed = embeds.info_embed(
-                settings.VERIFICATION_PANEL_TITLE,
-                f"Is this your ROBLOX account?\n\n"
-                f"ROBLOX Username: [{roblox_username}]({profile_url})\n"
-                f"ROBLOX Profile: {profile_url}"
-            )
-            return await interaction.response.send_message(embed=embed, view=ConfirmConnectAccountView(), ephemeral=True)
-
-        await _start_connect_flow(interaction)
 
     @discord.ui.button(label="Verify via ROBLOX Game", style=discord.ButtonStyle.success,
                         custom_id="royalguard:verify_game", row=1, disabled=not GAME_VERIFY_ENABLED)
