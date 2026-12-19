@@ -22,6 +22,11 @@ account?" Yes/No as the Login button, and No opens a ticket to re-verify),
 "Verify via ROBLOX Game" and "Update Roles". NOTE: the Ticket and Discord Connection
 buttons have been removed from VerificationView (their code is kept below, unused),
 so the panel only shows Login (off), Game and Update Roles.
+
+!check <roblox username> (or !check @member) is a prefix command that looks a ROBLOX
+account up in the verification database and shows the linked Discord member plus
+Banned / Suspended. Banned comes from Roblox's public profile data (isBanned);
+Suspended means the linked member is currently timed out in this server.
 Panels that were posted BEFORE a change keep their old buttons until
 /panel verification is run again.
 
@@ -73,7 +78,7 @@ WEBSITE_BASE_URL = os.getenv("WEBSITE_BASE_URL", "https://your-railway-app.up.ra
 
 GAME_URL = os.getenv("ROBLOX_VERIFY_GAME_URL", "").strip()
 
-OAUTH_LOGIN_ENABLED = True  # True turns "Verify via ROBLOX Login" back on
+OAUTH_LOGIN_ENABLED = False  # True turns "Verify via ROBLOX Login" back on
 GAME_VERIFY_ENABLED = bool(GAME_URL)  # on automatically once ROBLOX_VERIFY_GAME_URL is set
 print(f"[VERIFICATION] game url set: {bool(GAME_URL)}")
 
@@ -207,6 +212,27 @@ async def _post_unverify_log(guild: discord.Guild, target: discord.Member, recor
             await session.post(webhook_url, json={"embeds": [embed]})
     except Exception:
         pass
+
+
+CHECK_RED = 0xFF0000     # colour bar of the !check results / not-verified cards
+CHECK_AMBER = 0xC37D0E  # colour bar of the missing-username warning
+
+
+async def _roblox_is_banned(roblox_id):
+    """True/False from Roblox's public profile data, or None if Roblox couldn't be asked."""
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            async with session.get(f"https://users.roblox.com/v1/users/{roblox_id}") as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.json(content_type=None)
+                return bool(data.get("isBanned"))
+    except Exception:
+        return None
+
+
+def _flag(value) -> str:
+    return "Unknown" if value is None else ("True" if value else "False")
 
 
 class AlreadyVerifiedUpdateView(discord.ui.View):
@@ -653,6 +679,71 @@ class Verification(commands.Cog):
             await asyncio.to_thread(_finish_pending_sync, doc["_id"], status)
         except Exception as e:
             print(f"[CONNECT-SYNC] could not mark sync {status}: {e}")
+
+    @commands.command(name="check")
+    @commands.guild_only()
+    async def check(self, ctx: commands.Context, *, query: str = None):
+        """!check <roblox username> (or !check @member) - who is behind a ROBLOX account."""
+        if not query or not query.strip():
+            warning = discord.Embed(
+                title="Warning - Missing ROBLOX Username",
+                description="Please include a ROBLOX username, e.g. `!check Roblox`.",
+                color=CHECK_AMBER,
+            )
+            warning.set_author(name=ctx.author.display_name, icon_url=ctx.author.display_avatar.url)
+            return await ctx.send(embed=warning)
+
+        query = query.strip()
+        not_verified = discord.Embed(
+            title="ROBLOX Account Not Verified",
+            description="The ROBLOX account is not verified on our database",
+            color=CHECK_RED,
+        )
+
+        mention = re.fullmatch(r"<@!?(\d+)>", query)
+        if mention:
+            record = await db.get_verification(int(mention.group(1)))
+        else:
+            try:
+                roblox_user = await roblox.get_user_by_username(query)
+            except Exception:
+                return await ctx.send(embed=discord.Embed(
+                    title="ROBLOX Unavailable",
+                    description="Roblox isn't responding right now. Try again in a minute.",
+                    color=CHECK_AMBER,
+                ))
+            if not roblox_user or not roblox_user.get("id"):
+                return await ctx.send(embed=not_verified)
+            record = await db.get_verification_by_roblox(roblox_user["id"])
+
+        if not record:
+            return await ctx.send(embed=not_verified)
+
+        discord_id = int(record["discord_id"])
+        member = ctx.guild.get_member(discord_id)
+        if member is None:
+            try:
+                member = await ctx.guild.fetch_member(discord_id)
+            except Exception:
+                member = None
+
+        if member is not None:
+            who = f"{member.mention} | {member.name}"
+        else:
+            try:
+                user = await self.bot.fetch_user(discord_id)
+                who = f"<@{discord_id}> | {user.name}"
+            except Exception:
+                who = f"<@{discord_id}>"
+
+        banned = await _roblox_is_banned(record["roblox_id"])
+        suspended = bool(member is not None and member.is_timed_out())
+
+        await ctx.send(embed=discord.Embed(
+            title="ROBLOX Account Check Results",
+            description=f"{who}\n- Banned: {_flag(banned)}\n- Suspended: {_flag(suspended)}",
+            color=CHECK_RED,
+        ))
 
     @app_commands.command(name="verify", description="Check or start your Roblox verification.")
     async def verify(self, interaction: discord.Interaction):
