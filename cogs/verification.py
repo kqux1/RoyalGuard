@@ -214,8 +214,8 @@ async def _post_unverify_log(guild: discord.Guild, target: discord.Member, recor
         pass
 
 
-CHECK_RED = 0xFF0000     # colour bar of the !check results / not-verified cards
-CHECK_AMBER = 0xC37D0E  # colour bar of the missing-username warning
+CHECK_RED = 0xFF0000     # colour bar of the !check results card
+CHECK_AMBER = 0xC37D0E  # orange bar of the missing-username and user-not-verified warnings
 
 
 async def _roblox_is_banned(roblox_id):
@@ -695,9 +695,9 @@ class Verification(commands.Cog):
 
         query = query.strip()
         not_verified = discord.Embed(
-            title="ROBLOX Account Not Verified",
+            title="Warning - User not Verified",
             description="The ROBLOX account is not verified on our database",
-            color=CHECK_RED,
+            color=CHECK_AMBER,
         )
 
         mention = re.fullmatch(r"<@!?(\d+)>", query)
