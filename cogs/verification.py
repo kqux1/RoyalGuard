@@ -26,7 +26,12 @@ so the panel only shows Login (off), Game and Update Roles.
 !check <roblox username> (or !check @member) is a prefix command that looks a ROBLOX
 account up in the verification database and shows the linked Discord member plus
 Banned / Suspended. Banned comes from Roblox's public profile data (isBanned);
-Suspended means the linked member is currently timed out in this server.
+Suspended means the member has an active network suspension (see /suspend).
+
+/suspend (level SUSPEND_MIN_LEVEL) is NETWORK-WIDE: it DMs the member a "Suspension
+Notice", saves an active record in the `suspensions` collection, kicks them from
+every server in the network (utils/network.py) and kicks them again if they rejoin
+any of them until /unsuspend lifts it. /unsuspend marks the record inactive.
 Panels that were posted BEFORE a change keep their old buttons until
 /panel verification is run again.
 
@@ -73,12 +78,13 @@ from utils.timezones import get_timezone_label, all_timezone_labels
 from cogs.update import sync_member_roles
 from utils.roblox import RobloxAPIError
 from config import settings
+from utils.network import network_guilds, in_network, run_in_all, summary
 
 WEBSITE_BASE_URL = os.getenv("WEBSITE_BASE_URL", "https://your-railway-app.up.railway.app")
 
 GAME_URL = os.getenv("ROBLOX_VERIFY_GAME_URL", "").strip()
 
-OAUTH_LOGIN_ENABLED = True  # True turns "Verify via ROBLOX Login" back on
+OAUTH_LOGIN_ENABLED = False  # True turns "Verify via ROBLOX Login" back on
 GAME_VERIFY_ENABLED = bool(GAME_URL)  # on automatically once ROBLOX_VERIFY_GAME_URL is set
 print(f"[VERIFICATION] game url set: {bool(GAME_URL)}")
 
@@ -216,6 +222,8 @@ async def _post_unverify_log(guild: discord.Guild, target: discord.Member, recor
 
 CHECK_RED = 0xFF0000     # colour bar of the !check results card
 CHECK_AMBER = 0xC37D0E  # orange bar of the missing-username and user-not-verified warnings
+SUSPEND_ORANGE = CHECK_AMBER  # bar colour of the Suspension Notice DM
+SUSPEND_MIN_LEVEL = 50        # admin level needed to run /suspend (same level as /forceverify)
 
 
 async def _roblox_is_banned(roblox_id):
@@ -737,13 +745,134 @@ class Verification(commands.Cog):
                 who = f"<@{discord_id}>"
 
         banned = await _roblox_is_banned(record["roblox_id"])
-        suspended = bool(member is not None and member.is_timed_out())
+        try:
+            suspended = await db.db["suspensions"].find_one({"user_id": discord_id, "active": True}) is not None
+        except Exception:
+            suspended = None
 
         await ctx.send(embed=discord.Embed(
             title="ROBLOX Account Check Results",
             description=f"{who}\n- Banned: {_flag(banned)}\n- Suspended: {_flag(suspended)}",
             color=CHECK_RED,
         ))
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        """Keeps a network-suspended member out of every server in the network."""
+        if member.bot or not in_network(self.bot, member.guild):
+            return
+        try:
+            record = await db.db["suspensions"].find_one({"user_id": member.id, "active": True})
+        except Exception:
+            return
+        if not record:
+            return
+        try:
+            await member.kick(reason=f"Network suspension: {record.get('reason')}")
+        except discord.HTTPException:
+            pass
+
+    @app_commands.command(name="suspend", description="Suspend a member: kick them from every server in the network.")
+    @app_commands.describe(user="The member to suspend", reason="Why they are being suspended")
+    @require_level(SUSPEND_MIN_LEVEL)
+    async def suspend(self, interaction: discord.Interaction, user: discord.Member, reason: app_commands.Range[str, 1, 500]):
+        if user.bot:
+            return await interaction.response.send_message(
+                embed=embeds.error_embed("Can't Do That", "Bots can't be suspended."), ephemeral=True
+            )
+        if user.id == interaction.user.id:
+            return await interaction.response.send_message(
+                embed=embeds.error_embed("Can't Do That", "You can't suspend yourself."), ephemeral=True
+            )
+
+        await interaction.response.defer()
+
+        guild_config = await db.get_guild_config(interaction.guild.id) or {}
+        army = guild_config.get("army_name") or interaction.guild.name
+
+        # DM first: once they're kicked from every server we share, DMs usually fail.
+        notice = discord.Embed(
+            title="Suspension Notice",
+            description=(
+                f"You have been suspended in {army} and all of its associated servers.\n\n"
+                f"Suspension Origin : {interaction.guild.name}\n\n"
+                f"Reason : {reason}"
+            ),
+            color=SUSPEND_ORANGE,
+        )
+        dm_ok = True
+        try:
+            await user.send(embed=notice)
+        except (discord.Forbidden, discord.HTTPException):
+            dm_ok = False
+
+        # Save the active suspension BEFORE kicking so a rejoin is caught even if a kick fails.
+        try:
+            await db.db["suspensions"].insert_one({
+                "guild_id": interaction.guild.id,
+                "guild_name": interaction.guild.name,
+                "user_id": user.id,
+                "moderator_id": interaction.user.id,
+                "reason": str(reason),
+                "dm_sent": dm_ok,
+                "active": True,
+                "timestamp": time.time(),
+            })
+        except Exception as e:
+            print(f"[SUSPEND] could not save the suspension record: {type(e).__name__}: {e}")
+
+        done_embed_author = (user.display_name, user.display_avatar.url)
+        kick_reason = f"Network suspension: {reason} | By {interaction.user}"
+
+        async def kick_in(guild: discord.Guild):
+            member = guild.get_member(user.id)
+            if member is None:
+                try:
+                    member = await guild.fetch_member(user.id)
+                except discord.NotFound:
+                    return "skip"   # not in this server
+            await member.kick(reason=kick_reason)
+
+        done, failed = await run_in_all(network_guilds(self.bot, interaction.guild), kick_in)
+
+        embed = discord.Embed(
+            title="User Suspended",
+            description=f"Successfully suspended user {user.mention} with reason : {reason}",
+            color=settings.INFO_COLOR,
+        )
+        embed.set_author(name=done_embed_author[0], icon_url=done_embed_author[1])
+        embed.add_field(name="Network", value=summary("Kicked", done, failed), inline=False)
+        if not dm_ok:
+            embed.set_footer(text="I couldn't DM them (their DMs are closed), so they haven't seen the notice.")
+        await interaction.followup.send(embed=embed)
+
+    @app_commands.command(name="unsuspend", description="Lift a network suspension so the member can rejoin.")
+    @app_commands.describe(user="The suspended user")
+    @require_level(SUSPEND_MIN_LEVEL)
+    async def unsuspend(self, interaction: discord.Interaction, user: discord.User):
+        await interaction.response.defer()
+        try:
+            result = await db.db["suspensions"].update_many(
+                {"user_id": user.id, "active": True},
+                {"$set": {"active": False, "lifted_by": interaction.user.id, "lifted_at": time.time()}},
+            )
+        except Exception as e:
+            print(f"[SUSPEND] could not lift the suspension: {type(e).__name__}: {e}")
+            return await interaction.followup.send(
+                embed=embeds.error_embed("Failed", "I couldn't update the suspension record. Try again."), ephemeral=True
+            )
+        if result.matched_count == 0:
+            return await interaction.followup.send(
+                embed=embeds.error_embed("Not Suspended", f"{user.mention} has no active suspension."), ephemeral=True
+            )
+
+        embed = discord.Embed(
+            title="Suspension Lifted",
+            description=f"{user.mention} is no longer suspended. They can rejoin the servers (this doesn't re-invite them).",
+            color=settings.INFO_COLOR,
+        )
+        embed.set_author(name=user.display_name, icon_url=user.display_avatar.url)
+        await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="verify", description="Check or start your Roblox verification.")
     async def verify(self, interaction: discord.Interaction):

@@ -6,6 +6,14 @@ a confirmation embed publicly in the channel the command was used in, and
 mirrors it to the configured "mod" log channel if one's been set via
 /setlogchannel.
 
+NETWORK-WIDE: /ban and /unban act in EVERY server the main bot is in (see
+utils/network.py; set NETWORK_GUILD_IDS on the worker to limit the list).
+/ban bans the user by ID in each server (so it also covers servers they aren't
+in yet) and /unban lifts the ban in each server. The confirmation embed has a
+"Network" field saying how many servers it worked in and listing any server
+where the bot lacked permission. /kick and /mute stay local to this server.
+/suspend (cogs/verification.py) is the network-wide kick.
+
 Deferred non-ephemeral on purpose: once an interaction is deferred with
 ephemeral=True, Discord forces EVERY followup on that interaction to be
 ephemeral too, regardless of what you pass to followup.send() afterward -
@@ -19,11 +27,6 @@ longer share a server with someone. The DM includes the real server name
 appeal form (WEBSITE_BASE_URL + /appeal). If the user has DMs disabled,
 the notice is skipped silently and the ban/mute still proceeds - a failed
 DM is never a reason to abort the action.
-
-NOTE: the appeal DM only covers THIS server. It does not claim a ban
-applies to "all associated servers" - that would require a real
-cross-server ban-sync system, which doesn't exist here. Ask if you want
-that built as a separate feature.
 
 Every confirmation embed (ban/kick/mute/unmute/unban) is stamped with the
 acting moderator's username/avatar via embed.set_author, and forced to
@@ -41,6 +44,7 @@ from datetime import timedelta
 from database.mongodb import db
 from utils import embeds
 from utils.permissions import require_level
+from utils.network import network_guilds, run_in_all, summary
 
 WEBSITE_BASE_URL = os.getenv("WEBSITE_BASE_URL", "https://your-railway-app.up.railway.app")
 MOD_ACTION_COLOR = discord.Color(0x206694)
@@ -113,7 +117,7 @@ class Moderation(commands.Cog):
             ephemeral=True,
         )
 
-    @app_commands.command(name="ban", description="Ban a member from the server.")
+    @app_commands.command(name="ban", description="Ban a member from every server in the network.")
     @app_commands.describe(user="The user to ban", reason="Reason for the ban", evidence="Optional link to evidence (screenshot, clip, etc.)")
     @require_level(50)
     async def ban(self, interaction: discord.Interaction, user: discord.Member, reason: str = "No reason provided", evidence: str = None):
@@ -123,14 +127,24 @@ class Moderation(commands.Cog):
             user, "Ban Notice", interaction.guild.name, reason, evidence=evidence, include_appeal=True
         )
 
-        try:
-            await user.ban(reason=f"{reason} | By {interaction.user}")
-        except discord.Forbidden:
+        ban_reason = f"{reason} | By {interaction.user}"
+
+        async def ban_in(guild: discord.Guild):
+            await guild.ban(discord.Object(id=user.id), reason=ban_reason)
+
+        done, failed = await run_in_all(network_guilds(self.bot, interaction.guild), ban_in)
+
+        if not done:
             return await interaction.followup.send(
-                embed=embeds.error_embed("Failed", "I don't have permission to ban this user."), ephemeral=True
+                embed=embeds.error_embed(
+                    "Failed",
+                    "I couldn't ban this user in any server.\n\n" + summary("Banned", done, failed),
+                ),
+                ephemeral=True,
             )
 
         embed = embeds.success_embed("User Banned", f"Successfully banned user {user.mention} with reason: {reason}")
+        embed.add_field(name="Network", value=summary("Banned", done, failed), inline=False)
         _stamp(embed, interaction.user)
         await interaction.followup.send(embed=embed)
         await _log_action(interaction.guild, "mod", embed)
@@ -194,24 +208,40 @@ class Moderation(commands.Cog):
         await interaction.followup.send(embed=embed)
         await _log_action(interaction.guild, "mod", embed)
 
-    @app_commands.command(name="unban", description="Unban a user by their Discord ID.")
+    @app_commands.command(name="unban", description="Unban a user by their Discord ID in every server in the network.")
     @app_commands.describe(user_id="The Discord user ID to unban", reason="Reason for the unban")
     @require_level(50)
     async def unban(self, interaction: discord.Interaction, user_id: str, reason: str = "No reason provided"):
         await interaction.response.defer()
+
         try:
-            user_obj = discord.Object(id=int(user_id))
-            await interaction.guild.unban(user_obj, reason=f"{reason} | By {interaction.user}")
-        except (discord.NotFound, ValueError):
+            target_id = int(user_id)
+        except ValueError:
             return await interaction.followup.send(
                 embed=embeds.error_embed("Failed", "That user is not banned, or the ID is invalid."), ephemeral=True
             )
-        except discord.Forbidden:
+
+        unban_reason = f"{reason} | By {interaction.user}"
+
+        async def unban_in(guild: discord.Guild):
+            try:
+                await guild.unban(discord.Object(id=target_id), reason=unban_reason)
+            except discord.NotFound:
+                return "skip"   # wasn't banned in this server
+
+        done, failed = await run_in_all(network_guilds(self.bot, interaction.guild), unban_in)
+
+        if not done and not failed:
             return await interaction.followup.send(
-                embed=embeds.error_embed("Failed", "I don't have permission to unban."), ephemeral=True
+                embed=embeds.error_embed("Failed", "That user is not banned, or the ID is invalid."), ephemeral=True
+            )
+        if not done:
+            return await interaction.followup.send(
+                embed=embeds.error_embed("Failed", summary("Unbanned", done, failed)), ephemeral=True
             )
 
-        embed = embeds.success_embed("User Unbanned", f"Successfully unbanned user <@{user_id}>.")
+        embed = embeds.success_embed("User Unbanned", f"Successfully unbanned user <@{target_id}>.")
+        embed.add_field(name="Network", value=summary("Unbanned", done, failed), inline=False)
         _stamp(embed, interaction.user)
         await interaction.followup.send(embed=embed)
         await _log_action(interaction.guild, "mod", embed)
