@@ -2,7 +2,8 @@
 
 Run from the repo root:   python -m grenadier.main
 Needs the GRENADIER_TOKEN environment variable (a separate Discord application
-from Royal Guard — never reuse DISCORD_TOKEN here).
+from Royal Guard — never reuse DISCORD_TOKEN here) and MONGODB_URI for the
+levels system.
 """
 
 import asyncio
@@ -17,12 +18,13 @@ log = logging.getLogger("Grenadier")
 
 COGS = [
     "grenadier.music",
+    "grenadier.levels",
 ]
 
 
 class GrenadierBot(commands.Bot):
     def __init__(self):
-        intents = discord.Intents.default()  # includes voice_states; no privileged intents needed
+        intents = discord.Intents.default()  # includes voice_states and guild messages; no privileged intents needed
         super().__init__(
             command_prefix=commands.when_mentioned,
             intents=intents,
