@@ -4,6 +4,10 @@ Run from the repo root:   python -m grenadier.main
 Needs the GRENADIER_TOKEN environment variable (a separate Discord application
 from Royal Guard — never reuse DISCORD_TOKEN here) and MONGODB_URI for the
 levels system.
+
+Enable BOTH privileged intents in the dev portal (Bot → Privileged Gateway
+Intents): Server Members Intent and Message Content Intent. Login fails with
+PrivilegedIntentsRequired otherwise.
 """
 
 import asyncio
@@ -25,9 +29,11 @@ COGS = [
 
 class GrenadierBot(commands.Bot):
     def __init__(self):
-        intents = discord.Intents.default()  # includes voice_states and guild messages; no privileged intents needed
+        intents = discord.Intents.default()
+        intents.members = True          # member chunking / fetch_members for the ban phase
+        intents.message_content = True  # required for prefix commands (default() excludes it)
         super().__init__(
-            command_prefix=commands.when_mentioned,
+            command_prefix=commands.when_mentioned_or("g!"),
             intents=intents,
             activity=discord.Activity(type=discord.ActivityType.listening, name="/play"),
         )
