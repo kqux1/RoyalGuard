@@ -10,4 +10,5 @@ cryptography>=43.0.1
 PyNaCl
 davey
 yt-dlp[default]
+deno
 imageio-ffmpeg

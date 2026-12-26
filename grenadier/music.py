@@ -75,6 +75,18 @@ def _ffmpeg_exe():
         return None
 
 
+def _deno_exe():
+    """YouTube needs a JavaScript runtime; the `deno` pip package ships one."""
+    try:
+        import deno
+        return deno.find_deno_bin()
+    except Exception:
+        return shutil.which("deno")
+
+
+DENO = _deno_exe()
+
+
 def _is_youtube_url(url: str) -> bool:
     try:
         host = (urlparse(url).hostname or "").lower()
@@ -128,6 +140,7 @@ class Track:
     requested_by: str
     resolved_at: float = field(default_factory=time.time)
     started_at: float = 0.0
+    available_at: float = 0.0  # YouTube stream links answer 403 before this time
 
 
 class GuildPlayer:
@@ -152,6 +165,8 @@ def _ydl_opts() -> dict:
     }
     if COOKIE_FILE:
         opts["cookiefile"] = COOKIE_FILE
+    if DENO:
+        opts["js_runtimes"] = {"deno": {"path": DENO}}
     return opts
 
 
@@ -183,6 +198,7 @@ def _to_track(info: dict, requested_by: str) -> Track:
         duration=duration,
         thumbnail=info.get("thumbnail") or "",
         requested_by=requested_by,
+        available_at=float(info.get("available_at") or 0),
     )
 
 
@@ -199,6 +215,8 @@ class Music(commands.Cog):
                 print(f"[GRENADIER DEBUG] ffmpeg: {self.ffmpeg} | libopus encoder available: {'libopus' in out}")
             except Exception as e:
                 print(f"[GRENADIER DEBUG] couldn't inspect ffmpeg: {e}")
+        if not DENO:
+            print("[GRENADIER DEBUG] deno was not found - YouTube songs will fail to load.")
         if COOKIE_FILE:
             print("[GRENADIER DEBUG] YouTube cookies loaded from YTDLP_COOKIES.")
 
@@ -319,6 +337,10 @@ class Music(commands.Cog):
             fresh = await self._resolve(track.page_url, track.requested_by)
             track.stream_url = fresh.stream_url
             track.resolved_at = fresh.resolved_at
+            track.available_at = fresh.available_at
+        wait = track.available_at - time.time()
+        if wait > 0:
+            await asyncio.sleep(min(wait + 1, 30))
         source = discord.FFmpegOpusAudio(
             track.stream_url,
             executable=self.ffmpeg,
