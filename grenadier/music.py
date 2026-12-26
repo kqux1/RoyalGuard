@@ -349,6 +349,23 @@ class Music(commands.Cog):
         )
         track.started_at = time.time()
         vc.play(source, after=lambda err, gid=guild.id: self._after(gid, err))
+        asyncio.create_task(self._log_playback(vc, track))
+
+    async def _log_playback(self, vc: discord.VoiceClient, track: Track):
+        """A few seconds in, record whether audio is really going out."""
+        await asyncio.sleep(8)
+        try:
+            player = getattr(vc, "_player", None)
+            conn = vc._connection
+            dave = getattr(conn, "dave_session", None)
+            print(f"[GRENADIER DEBUG] '{track.title}' after 8s: playing={vc.is_playing()} "
+                  f"packets_sent={getattr(player, 'loops', None)} (about 400 expected) "
+                  f"dave_version={getattr(conn, 'dave_protocol_version', None)} "
+                  f"dave_ready={getattr(dave, 'ready', None)} "
+                  f"server_muted={getattr(vc.guild.me.voice, 'mute', None)} "
+                  f"suppressed={getattr(vc.guild.me.voice, 'suppress', None)}", flush=True)
+        except Exception as e:
+            print(f"[GRENADIER DEBUG] couldn't inspect playback: {type(e).__name__}: {e}", flush=True)
 
     async def _advance(self, guild_id: int, announce: bool = True):
         player = self.players.get(guild_id)
