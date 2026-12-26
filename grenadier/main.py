@@ -23,7 +23,6 @@ log = logging.getLogger("Grenadier")
 COGS = [
     "grenadier.music",
     "grenadier.levels",
-    "grenadier.nuke",
 ]
 
 
