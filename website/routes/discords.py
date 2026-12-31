@@ -1,16 +1,33 @@
 """Discords panel: stores a short-lived guilds.join token (encrypted)."""
 import os
-import secrets
 import time
 from urllib.parse import urlencode
 
 import requests
-from flask import Blueprint, request, redirect
+from flask import Blueprint, request, redirect, render_template_string, url_for
 
 from website.routes.gameverify import _db
 
 discords_bp = Blueprint("discords", __name__)
 API = "https://discord.com/api"
+
+SUCCESS_PAGE = """<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Royal Guard</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;font-family:Poppins,sans-serif;color:#fff;background-color:#0b0b0b;
+background-image:linear-gradient(#ffffff08 1px,transparent 1px),linear-gradient(90deg,#ffffff08 1px,transparent 1px);
+background-size:48px 48px}
+.c{width:110px;height:110px;border-radius:50%;background:#1b1b1b;display:flex;align-items:center;justify-content:center}
+img{width:80px;height:80px;object-fit:contain}
+h1{font-size:30px;margin:28px 0 6px}
+p{color:#9a9a9a;max-width:300px;margin:0;line-height:1.6}
+</style>
+<div class="c"><img src="{{ crest }}" alt=""></div>
+<h1>Royal Guard</h1>
+<p>Successfully authorized - you can now pick a server in Discord.</p>"""
 
 
 def _callback_url():
@@ -68,4 +85,4 @@ def callback():
         upsert=True,
     )
     _db["oauth_states"].delete_many({"state": state})
-    return "<h2>Successfully authorised. Go back to Discord and pick a server.</h2>"
+    return render_template_string(SUCCESS_PAGE, crest=url_for("static", filename="images/crest.png"))
