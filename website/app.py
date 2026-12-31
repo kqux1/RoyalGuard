@@ -26,6 +26,8 @@ from website.routes.gameverify import gameverify_bp
 app.register_blueprint(gameverify_bp)
 from website.routes.discordconnect import discordconnect_bp
 app.register_blueprint(discordconnect_bp)
+from website.routes.discords import discords_bp
+app.register_blueprint(discords_bp)
 from website.routes.admin import admin_bp
 app.register_blueprint(admin_bp)
 @app.route("/")

@@ -62,6 +62,7 @@ COGS = [
     "cogs.modulegate",
     "cogs.rowifigroups",
     "cogs.adminjobs",
+    "cogs.discords",
 ]
 
 
