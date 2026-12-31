@@ -49,6 +49,9 @@ CLIENT_SECRET = os.getenv("ROBLOX_CLIENT_SECRET")
 REDIRECT_URI = os.getenv("ROBLOX_REDIRECT_URI")
 FALLBACK_VERIFICATION_WEBHOOK = os.getenv("DISCORD_VERIFICATION_WEBHOOK")
 MIN_ACCOUNT_AGE_DAYS = int(os.getenv("MIN_ACCOUNT_AGE_DAYS", "7"))
+WEBSITE_BASE_URL = os.getenv("WEBSITE_BASE_URL", "https://your-railway-app.up.railway.app")
+LOG_SENDER_NAME = "Royal Guard"
+LOG_SENDER_AVATAR = f"{WEBSITE_BASE_URL}/static/images/crest.png"
 
 _client = MongoClient(os.getenv("MONGODB_URI"))
 _db = _client[os.getenv("MONGODB_DB_NAME", "royalguard")]
@@ -95,31 +98,33 @@ def get_roblox_account_age_days(roblox_id):
         return None
 
 
-def post_verification_log(discord_id: str, roblox_username: str, roblox_id: str, age_days, webhook_url: str):
+def post_verification_log(discord_id: str, discord_username: str, roblox_username: str, roblox_id: str, age_days, webhook_url: str):
     if not webhook_url:
         return
 
     profile_url = f"https://www.roblox.com/users/{roblox_id}/profile"
 
     description = (
-        f"Discord: <@{discord_id}> | `{discord_id}`\n"
-        f"ROBLOX: {roblox_username} | {profile_url}\n"
+        f"Discord: <@{discord_id}> | {discord_username or 'Unknown'} | `{discord_id}`\n"
+        f"ROBLOX: {roblox_username} | {roblox_id} | {profile_url}\n"
         f"Method: OAuth2"
     )
-    if age_days is not None:
-        description += f"\nAccount age: {age_days} day(s)"
-        if age_days < MIN_ACCOUNT_AGE_DAYS:
-            description += f"\n⚠️ New account (under {MIN_ACCOUNT_AGE_DAYS} days old)"
-    description += "\n\nNo IP address or location data is collected."
+    if age_days is not None and age_days < MIN_ACCOUNT_AGE_DAYS:
+        description += f"\n⚠️ New account (under {MIN_ACCOUNT_AGE_DAYS} days old)"
 
     embed = {
-        "title": "Verification Logs",
+        "title": "Archive Verification Logs",
         "description": description,
         "color": 0x3498DB,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
     try:
-        requests.post(webhook_url, json={"embeds": [embed]}, timeout=5)
+        requests.post(
+            webhook_url,
+            json={"username": LOG_SENDER_NAME, "avatar_url": LOG_SENDER_AVATAR, "embeds": [embed]},
+            timeout=5,
+        )
     except Exception:
         pass
 
@@ -272,11 +277,11 @@ def callback():
         if guild_config and guild_config.get("verification_webhook_url"):
             webhook_url = guild_config["verification_webhook_url"]
 
-    post_verification_log(discord_id, roblox_username, roblox_id, get_roblox_account_age_days(roblox_id), webhook_url)
+    discord_info = get_discord_profile(discord_id)
+    post_verification_log(discord_id, discord_info["username"], roblox_username, roblox_id, get_roblox_account_age_days(roblox_id), webhook_url)
 
     _db["oauth_states"].delete_one({"state": state})
 
-    discord_info = get_discord_profile(discord_id)
     return render_template(
         "success.html",
         roblox_username=roblox_username,

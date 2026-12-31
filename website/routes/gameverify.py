@@ -39,6 +39,9 @@ gameverify_bp = Blueprint("gameverify", __name__)
 GAME_API_KEY = os.getenv("ROBLOX_GAME_API_KEY")
 FALLBACK_VERIFICATION_WEBHOOK = os.getenv("DISCORD_VERIFICATION_WEBHOOK")
 ROBLOX_USER_API = "https://users.roblox.com/v1/users"
+WEBSITE_BASE_URL = os.getenv("WEBSITE_BASE_URL", "https://your-railway-app.up.railway.app")
+LOG_SENDER_NAME = "Royal Guard"
+LOG_SENDER_AVATAR = f"{WEBSITE_BASE_URL}/static/images/crest.png"
 
 DISCORD_EPOCH_MS = 1420070400000
 REQUEST_TTL_SECONDS = 10 * 60
@@ -81,7 +84,7 @@ def get_roblox_account_age(roblox_id: str) -> str:
         return "Unknown"
 
 
-def post_game_verification_log(discord_id: str, roblox_username: str, roblox_id: str,
+def post_game_verification_log(discord_id: str, discord_username: str, roblox_username: str, roblox_id: str,
                                 webhook_url: str, discord_age: str, roblox_age: str,
                                 prior_discord_id: str = None):
     if not webhook_url:
@@ -94,25 +97,27 @@ def post_game_verification_log(discord_id: str, roblox_username: str, roblox_id:
         flags.append(f"⚠️ This Roblox account was previously linked to <@{prior_discord_id}> (`{prior_discord_id}`)")
 
     description = (
-        f"Discord: <@{discord_id}> | `{discord_id}`\n"
-        f"ROBLOX: {roblox_username} | {profile_url}\n"
-        f"Method: **Roblox Game**\n\n"
-        f"Discord Account: {discord_age}\n"
-        f"Roblox Account: {roblox_age}\n\n"
-        f"(No IP/location data - in-game verification connects via Roblox's own servers, not the player's real IP)"
+        f"Discord: <@{discord_id}> | {discord_username or 'Unknown'} | `{discord_id}`\n"
+        f"ROBLOX: {roblox_username} | {roblox_id} | {profile_url}\n"
+        f"Method: ROBLOX Game"
     )
 
     if flags:
         description += "\n\n" + "\n".join(flags)
 
     embed = {
-        "title": "Verification Logs",
+        "title": "Archive Verification Logs",
         "description": description,
         "color": 0xE67E22 if flags else 0x3498DB,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
     try:
-        requests.post(webhook_url, json={"embeds": [embed]}, timeout=5)
+        requests.post(
+            webhook_url,
+            json={"username": LOG_SENDER_NAME, "avatar_url": LOG_SENDER_AVATAR, "embeds": [embed]},
+            timeout=5,
+        )
     except Exception:
         pass
 
@@ -220,6 +225,7 @@ def game_confirm():
         return jsonify({"success": False, "error": "No pending request (it may have expired)"}), 404
 
     doc = found[2]
+    discord_name = found[1]
     discord_id = doc["discord_id"]
     guild_id = doc.get("guild_id")
 
@@ -260,7 +266,7 @@ def game_confirm():
         })
 
     post_game_verification_log(
-        discord_id, roblox_username, rid, webhook_url,
+        discord_id, discord_name, roblox_username, rid, webhook_url,
         discord_age, roblox_age, prior_discord_id=prior_discord_id,
     )
 
